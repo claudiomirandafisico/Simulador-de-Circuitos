@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CircuitMath Lab — MVP Resistivo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1100px; margin: auto; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
+    pre { background: #0d1117; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.45; }
+    button { background: #238636; color: #fff; border: 0; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    select, input { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="grid">
+    <div class="card">
+      <h2>Circuito resistivo (MVP)</h2>
+      <p>Nodo <code>0</code> = referencia (GND). Fuentes de tensión en voltios; resistencias en ohms.</p>
+      <label>Bornes Thévenin/Norton:
+        <select id="nodeA"></select> y <select id="nodeB"></select>
+      </label>
+      <button id="runBtn">Resolver</button>
+      <pre id="branchesOut"></pre>
+    </div>
+    <div class="card">
+      <h2>Matemáticas (Ohm, LCK, Thévenin, Norton)</h2>
+      <pre id="mathOut"></pre>
+    </div>
+  </div>
+
+  <script>
+    // Ejemplo: divisor + puente resistivo alimentado por 12 V en nodo 1
+    const circuit = {
+      nodes: ["0", "1", "2", "3"],
+      sources: [{ id: "V1", nPlus: "1", nMinus: "0", v: 12 }],
+      resistors: [
+        { id: "R1", n1: "1", n2: "2", r: 100 },
+        { id: "R2", n1: "2", n2: "0", r: 200 },
+        { id: "R3", n1: "1", n2: "3", r: 300 },
+        { id: "R4", n1: "3", n2: "0", r: 150 },
+        { id: "R5", n1: "2", n2: "3", r: 120 }
+      ]
+    };
+
+    function solveLinear(A, b) {
+      const n = b.length;
+      const M = A.map((row, i) => [...row, b[i]]);
+      for (let col = 0; col < n; col++) {
+        let piv = col;
+        for (let r = col + 1; r < n; r++) {
+          if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        }
+        [M[col], M[piv]] = [M[piv], M[col]];
+        const div = M[col][col] || 1e-12;
+        for (let c = col; c <= n; c++) M[col][c] /= div;
+        for (let r = 0; r < n; r++) {
+          if (r === col) continue;
+          const factor = M[r][col];
+          for (let c = col; c <= n; c++) M[r][c] -= factor * M[col][c];
+        }
+      }
+      return M.map(row => row[n]);
+    }
+
+    function solveMNA(circ, overrides = {}) {
+      const nonRef = circ.nodes.filter(n => n !== "0");
+      const idx = Object.fromEntries(nonRef.map((n, i) => [n, i]));
+      const m = circ.sources.length;
+      const size = nonRef.length + m;
+      const G = Array.from({ length: size }, () => Array(size).fill(0));
+      const z = Array(size).fill(0);
+
+      for (const res of circ.resistors) {
+        const g = 1 / res.r;
+        if (res.n1 !== "0") G[idx[res.n1]][idx[res.n1]] += g;
+        if (res.n2 !== "0") G[idx[res.n2]][idx[res.n2]] += g;
+        if (res.n1 !== "0" && res.n2 !== "0") {
+          G[idx[res.n1]][idx[res.n2]] -= g;
+          G[idx[res.n2]][idx[res.n1]] -= g;
+        }
+      }
+
+      circ.sources.forEach((src, k) => {
+        const row = nonRef.length + k;
+        const v = overrides[src.id] !== undefined ? overrides[src.id] : src.v;
+        if (src.nPlus !== "0") { G[idx[src.nPlus]][row] += 1; G[row][idx[src.nPlus]] += 1; }
+        if (src.nMinus !== "0") { G[idx[src.nMinus]][row] -= 1; G[row][idx[src.nMinus]] -= 1; }
+        z[row] = v;
+      });
+
+      const x = solveLinear(G, z);
+      const V = { "0": 0 };
+      nonRef.forEach((n, i) => { V[n] = x[i]; });
+      const Isrc = Object.fromEntries(circ.sources.map((s, k) => [s.id, x[nonRef.length + k]]));
+      return { V, Isrc };
+    }
+
+    function computeTheveninNorton(circ, a, b) {
+      const open = solveMNA(circ);
+      const vth = open.V[a] - open.V[b];
+
+      // Cortocircuito ideal entre a y b mediante fuente de 0 V
+      const shortCirc = {
+        ...circ,
+        sources: [...circ.sources, { id: "__SC__", nPlus: a, nMinus: b, v: 0 }]
+      };
+      const sc = solveMNA(shortCirc);
+      const isc = -sc.Isrc["__SC__"]; // corriente que sale de a hacia b en el corto
+      const rth = Math.abs(isc) > 1e-12 ? vth / isc : Infinity;
+      const inorton = rth !== 0 && isFinite(rth) ? vth / rth : isc;
+      return { vth, rth, inorton };
+    }
+
+    function render() {
+      const a = document.getElementById("nodeA").value;
+      const b = document.getElementById("nodeB").value;
+      const { V, Isrc } = solveMNA(circuit);
+
+      const branchLines = circuit.resistors.map(r => {
+        const vdrop = V[r.n1] - V[r.n2];
+        const i = vdrop / r.r;
+        const p = vdrop * i;
+        return `${r.id} (${r.n1}->${r.n2}, ${r.r}Ω): V=${vdrop.toFixed(3)}V, I=${(i*1000).toFixed(2)}mA, P=${(p*1000).toFixed(2)}mW`;
+      });
+
+      const kclLines = circuit.nodes.filter(n => n !== "0").map(n => {
+        let sum = 0;
+        for (const r of circuit.resistors) {
+          if (r.n1 === n) sum += (V[n] - V[r.n2]) / r.r;
+          if (r.n2 === n) sum += (V[n] - V[r.n1]) / r.r;
+        }
+        for (const s of circuit.sources) {
+          if (s.nPlus === n) sum -= Isrc[s.id];
+          if (s.nMinus === n) sum += Isrc[s.id];
+        }
+        return `LCK nodo ${n}: ΣI = ${sum.toExponential(2)} A`;
+      });
+
+      const { vth, rth, inorton } = computeTheveninNorton(circuit, a, b);
+
+      document.getElementById("branchesOut").textContent =
+        "Potenciales nodales:\n" +
+        Object.entries(V).map(([k, val]) => `V_${k} = ${val.toFixed(3)} V`).join("\n") +
+        "\n\nRamas (Ley de Ohm):\n" + branchLines.join("\n");
+
+      document.getElementById("mathOut").textContent =
+        "Verificación LCK:\n" + kclLines.join("\n") +
+        `\n\nEquivalente entre nodos (${a}, ${b}):\n` +
+        `V_th = ${vth.toFixed(4)} V\n` +
+        `R_th = ${isFinite(rth) ? rth.toFixed(4) + " Ω" : "∞"}\n` +
+        `I_N  = ${isFinite(inorton) ? (inorton * 1000).toFixed(3) + " mA" : "0 mA"}`;
+    }
+
+    const selA = document.getElementById("nodeA");
+    const selB = document.getElementById("nodeB");
+    circuit.nodes.forEach(n => {
+      selA.add(new Option(n, n));
+      selB.add(new Option(n, n));
+    });
+    selA.value = "2";
+    selB.value = "3";
+    document.getElementById("runBtn").onclick = render;
+    render();
+  </script>
+</body>
+</html>

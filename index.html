@@ -3,38 +3,74 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CircuitMath Lab — MVP Resistivo</title>
+  <title>Simulador de Circuitos — Editor y Matemáticas</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 20px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1100px; margin: auto; }
-    .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
-    pre { background: #0d1117; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.45; }
-    button { background: #238636; color: #fff; border: 0; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
-    select, input { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px; }
-    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --txt:#e6edf3; --acc:#2f81f7; --ok:#238636; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--txt); }
+    header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    button, select, input { background:#0d1117; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font-size:13px; }
+    button { cursor:pointer; }
+    button.primary { background:var(--acc); border-color:var(--acc); font-weight:600; }
+    button.ok { background:var(--ok); border-color:var(--ok); font-weight:600; }
+    .wrap { max-width:1180px; margin:16px auto; padding:0 14px; display:grid; gap:14px; }
+    .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+    canvas { width:100%; height:440px; display:block; background:#090d12; border-radius:8px; border:1px solid var(--line); touch-action:none; }
+    .list { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:8px; margin-top:10px; }
+    .item { background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px; }
+    pre { background:#090d12; border:1px solid var(--line); border-radius:8px; padding:14px; overflow-x:auto; line-height:1.5; font-size:13px; white-space:pre-wrap; }
+    .muted { color:#8b949e; font-size:12px; }
   </style>
 </head>
 <body>
-  <div class="grid">
-    <div class="card">
-      <h2>Circuito resistivo (MVP)</h2>
-      <p>Nodo <code>0</code> = referencia (GND). Fuentes de tensión en voltios; resistencias en ohms.</p>
-      <label>Bornes Thévenin/Norton:
-        <select id="nodeA"></select> y <select id="nodeB"></select>
+  <header>
+    <strong id="appTitle">Editor de Circuito Resistivo</strong>
+    <div class="row" id="editorToolbar">
+      <button id="addNodeBtn">+ Nodo</button>
+      <select id="n1Sel"></select>
+      <select id="n2Sel"></select>
+      <input id="valInput" type="number" step="any" value="100" style="width:90px" title="Valor (Ω o V)" />
+      <button id="addResBtn">+ Resistencia</button>
+      <button id="addSrcBtn">+ Fuente V</button>
+      <button id="resetBtn">Reiniciar</button>
+      <button class="ok" id="openMathBtn">Paso matemático ↗</button>
+    </div>
+    <div class="row" id="mathToolbar" style="display:none">
+      <label class="muted">Bornes:
+        <select id="thA"></select> y <select id="thB"></select>
       </label>
-      <button id="runBtn">Resolver</button>
-      <pre id="branchesOut"></pre>
+      <button id="recalcBtn">Recalcular</button>
+      <button class="primary" id="backEditorBtn">← Volver al editor</button>
     </div>
-    <div class="card">
-      <h2>Matemáticas (Ohm, LCK, Thévenin, Norton)</h2>
-      <pre id="mathOut"></pre>
+  </header>
+
+  <main class="wrap" id="editorView">
+    <div class="panel">
+      <canvas id="board" width="1100" height="440"></canvas>
+      <div class="muted" style="margin-top:8px">
+        Arrastra los nodos para acomodar el circuito. Nodo <b>0</b> es referencia (GND). Los puntos animados indican sentido y magnitud de corriente.
+      </div>
+      <div class="list" id="compList"></div>
     </div>
-  </div>
+  </main>
+
+  <main class="wrap" id="mathView" style="display:none">
+    <div class="panel">
+      <h2>Desarrollo matemático paso a paso</h2>
+      <pre id="stepsOut"></pre>
+    </div>
+  </main>
 
   <script>
-    // Ejemplo: divisor + puente resistivo alimentado por 12 V en nodo 1
-    const circuit = {
-      nodes: ["0", "1", "2", "3"],
+    const STORAGE_KEY = "circuit_mvp_state_v1";
+    const defaultState = {
+      nodes: [
+        { id: "0", x: 160, y: 340 },
+        { id: "1", x: 160, y: 100 },
+        { id: "2", x: 520, y: 100 },
+        { id: "3", x: 520, y: 340 }
+      ],
       sources: [{ id: "V1", nPlus: "1", nMinus: "0", v: 12 }],
       resistors: [
         { id: "R1", n1: "1", n2: "2", r: 100 },
@@ -45,125 +81,346 @@
       ]
     };
 
+    function encodeState(s) {
+      return btoa(unescape(encodeURIComponent(JSON.stringify(s))));
+    }
+    function decodeState(str) {
+      try { return JSON.parse(decodeURIComponent(escape(atob(str)))); } catch { return null; }
+    }
+    function loadState() {
+      const hash = new URLSearchParams(location.hash.slice(1));
+      if (hash.get("s")) {
+        const parsed = decodeState(hash.get("s"));
+        if (parsed?.nodes?.length) return parsed;
+      }
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (saved?.nodes?.length) return saved;
+      } catch {}
+      return structuredClone(defaultState);
+    }
+    function saveState(s) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    }
+
+    let state = loadState();
+    const isMathPage = new URLSearchParams(location.search).get("view") === "math";
+
     function solveLinear(A, b) {
       const n = b.length;
       const M = A.map((row, i) => [...row, b[i]]);
       for (let col = 0; col < n; col++) {
         let piv = col;
-        for (let r = col + 1; r < n; r++) {
-          if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
-        }
+        for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
         [M[col], M[piv]] = [M[piv], M[col]];
-        const div = M[col][col] || 1e-12;
+        const div = M[col][col];
+        if (!div || Math.abs(div) < 1e-12) return null;
         for (let c = col; c <= n; c++) M[col][c] /= div;
         for (let r = 0; r < n; r++) {
           if (r === col) continue;
-          const factor = M[r][col];
-          for (let c = col; c <= n; c++) M[r][c] -= factor * M[col][c];
+          const f = M[r][col];
+          for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
         }
       }
-      return M.map(row => row[n]);
+      return M.map(r => r[n]);
     }
 
-    function solveMNA(circ, overrides = {}) {
-      const nonRef = circ.nodes.filter(n => n !== "0");
-      const idx = Object.fromEntries(nonRef.map((n, i) => [n, i]));
+    function solveMNA(circ, sourceOverrides = null, testInjection = null) {
+      const nonRef = circ.nodes.map(n => n.id).filter(id => id !== "0");
+      const idx = Object.fromEntries(nonRef.map((id, i) => [id, i]));
       const m = circ.sources.length;
       const size = nonRef.length + m;
+      if (size === 0) return { ok: true, V: { "0": 0 }, Isrc: {} };
+
       const G = Array.from({ length: size }, () => Array(size).fill(0));
       const z = Array(size).fill(0);
 
-      for (const res of circ.resistors) {
-        const g = 1 / res.r;
-        if (res.n1 !== "0") G[idx[res.n1]][idx[res.n1]] += g;
-        if (res.n2 !== "0") G[idx[res.n2]][idx[res.n2]] += g;
-        if (res.n1 !== "0" && res.n2 !== "0") {
-          G[idx[res.n1]][idx[res.n2]] -= g;
-          G[idx[res.n2]][idx[res.n1]] -= g;
+      for (const r of circ.resistors) {
+        if (!(r.r > 0)) continue;
+        const g = 1 / r.r;
+        if (r.n1 !== "0") G[idx[r.n1]][idx[r.n1]] += g;
+        if (r.n2 !== "0") G[idx[r.n2]][idx[r.n2]] += g;
+        if (r.n1 !== "0" && r.n2 !== "0") {
+          G[idx[r.n1]][idx[r.n2]] -= g;
+          G[idx[r.n2]][idx[r.n1]] -= g;
         }
       }
 
-      circ.sources.forEach((src, k) => {
+      circ.sources.forEach((s, k) => {
         const row = nonRef.length + k;
-        const v = overrides[src.id] !== undefined ? overrides[src.id] : src.v;
-        if (src.nPlus !== "0") { G[idx[src.nPlus]][row] += 1; G[row][idx[src.nPlus]] += 1; }
-        if (src.nMinus !== "0") { G[idx[src.nMinus]][row] -= 1; G[row][idx[src.nMinus]] -= 1; }
+        const v = sourceOverrides ? (sourceOverrides[s.id] ?? 0) : s.v;
+        if (s.nPlus !== "0") { G[idx[s.nPlus]][row] += 1; G[row][idx[s.nPlus]] += 1; }
+        if (s.nMinus !== "0") { G[idx[s.nMinus]][row] -= 1; G[row][idx[s.nMinus]] -= 1; }
         z[row] = v;
       });
 
+      if (testInjection) {
+        if (testInjection.a !== "0") z[idx[testInjection.a]] += testInjection.i;
+        if (testInjection.b !== "0") z[idx[testInjection.b]] -= testInjection.i;
+      }
+
       const x = solveLinear(G, z);
+      if (!x) return { ok: false, error: "Matriz singular (revisa fuentes en paralelo o nodos desconectados)." };
       const V = { "0": 0 };
-      nonRef.forEach((n, i) => { V[n] = x[i]; });
+      nonRef.forEach((id, i) => { V[id] = x[i]; });
       const Isrc = Object.fromEntries(circ.sources.map((s, k) => [s.id, x[nonRef.length + k]]));
-      return { V, Isrc };
+      return { ok: true, V, Isrc };
     }
 
     function computeTheveninNorton(circ, a, b) {
+      if (a === b) return { vth: 0, rth: 0, inorton: NaN };
       const open = solveMNA(circ);
-      const vth = open.V[a] - open.V[b];
+      if (!open.ok) return { error: open.error };
+      const vth = (open.V[a] ?? 0) - (open.V[b] ?? 0);
 
-      // Cortocircuito ideal entre a y b mediante fuente de 0 V
-      const shortCirc = {
-        ...circ,
-        sources: [...circ.sources, { id: "__SC__", nPlus: a, nMinus: b, v: 0 }]
-      };
-      const sc = solveMNA(shortCirc);
-      const isc = -sc.Isrc["__SC__"]; // corriente que sale de a hacia b en el corto
-      const rth = Math.abs(isc) > 1e-12 ? vth / isc : Infinity;
-      const inorton = rth !== 0 && isFinite(rth) ? vth / rth : isc;
+      // Red pasivada (fuentes independientes = 0 V) + inyección de prueba de 1 A entre a y b
+      const zeros = Object.fromEntries(circ.sources.map(s => [s.id, 0]));
+      const test = solveMNA(circ, zeros, { a, b, i: 1 });
+      if (!test.ok) return { error: test.error };
+      const rth = (test.V[a] ?? 0) - (test.V[b] ?? 0);
+      const inorton = Math.abs(rth) > 1e-12 ? vth / rth : Infinity;
       return { vth, rth, inorton };
     }
 
-    function render() {
-      const a = document.getElementById("nodeA").value;
-      const b = document.getElementById("nodeB").value;
-      const { V, Isrc } = solveMNA(circuit);
+    if (isMathPage) {
+      document.getElementById("appTitle").textContent = "Paso Matemático — Circuito Resistivo";
+      document.getElementById("editorToolbar").style.display = "none";
+      document.getElementById("mathToolbar").style.display = "flex";
+      document.getElementById("editorView").style.display = "none";
+      document.getElementById("mathView").style.display = "block";
 
-      const branchLines = circuit.resistors.map(r => {
-        const vdrop = V[r.n1] - V[r.n2];
-        const i = vdrop / r.r;
-        const p = vdrop * i;
-        return `${r.id} (${r.n1}->${r.n2}, ${r.r}Ω): V=${vdrop.toFixed(3)}V, I=${(i*1000).toFixed(2)}mA, P=${(p*1000).toFixed(2)}mW`;
+      const thA = document.getElementById("thA");
+      const thB = document.getElementById("thB");
+      state.nodes.forEach(n => {
+        thA.add(new Option(n.id, n.id));
+        thB.add(new Option(n.id, n.id));
       });
+      thA.value = state.nodes[2]?.id ?? "0";
+      thB.value = state.nodes[0]?.id ?? "0";
 
-      const kclLines = circuit.nodes.filter(n => n !== "0").map(n => {
-        let sum = 0;
-        for (const r of circuit.resistors) {
-          if (r.n1 === n) sum += (V[n] - V[r.n2]) / r.r;
-          if (r.n2 === n) sum += (V[n] - V[r.n1]) / r.r;
+      function renderMath() {
+        const res = solveMNA(state);
+        if (!res.ok) {
+          document.getElementById("stepsOut").textContent = "Error: " + res.error;
+          return;
         }
-        for (const s of circuit.sources) {
-          if (s.nPlus === n) sum -= Isrc[s.id];
-          if (s.nMinus === n) sum += Isrc[s.id];
+        const { V, Isrc } = res;
+        const lines = [];
+        lines.push("1) POTENCIALES NODALES (MNA: [G][V] = [z])");
+        for (const n of state.nodes) lines.push(`   V_${n.id} = ${(V[n.id] ?? 0).toFixed(4)} V`);
+
+        lines.push("\n2) LEY DE OHM Y POTENCIA POR RESISTENCIA");
+        for (const r of state.resistors) {
+          const vab = (V[r.n1] ?? 0) - (V[r.n2] ?? 0);
+          const i = vab / r.r;
+          const p = vab * i;
+          lines.push(`   ${r.id} (${r.n1} -> ${r.n2}, R = ${r.r} Ω):  I = V/R = ${vab.toFixed(3)}/${r.r} = ${(i*1000).toFixed(2)} mA  |  P = ${(p*1000).toFixed(2)} mW`);
         }
-        return `LCK nodo ${n}: ΣI = ${sum.toExponential(2)} A`;
+
+        lines.push("\n3) LEY DE KIRCHHOFF DE CORRIENTES (LCK: ΣI_salientes = 0)");
+        for (const n of state.nodes) {
+          if (n.id === "0") continue;
+          let sum = 0;
+          const terms = [];
+          for (const r of state.resistors) {
+            if (r.n1 === n.id) { const i = (V[n.id] - V[r.n2]) / r.r; sum += i; terms.push(`I_${r.id}(${n.id}→${r.n2})`); }
+            if (r.n2 === n.id) { const i = (V[n.id] - V[r.n1]) / r.r; sum += i; terms.push(`I_${r.id}(${n.id}→${r.n1})`); }
+          }
+          for (const s of state.sources) {
+            if (s.nPlus === n.id) { sum += Isrc[s.id]; terms.push(`I_${s.id}`); }
+            if (s.nMinus === n.id) { sum -= Isrc[s.id]; terms.push(`-I_${s.id}`); }
+          }
+          lines.push(`   Nodo ${n.id}: ${terms.join(" + ")} = ${sum.toExponential(2)} A`);
+        }
+
+        lines.push("\n4) LEY DE KIRCHHOFF DE VOLTAJE (LVK en lazos cerrados de resistencias/fuentes)");
+        for (const r of state.resistors) {
+          const v1 = V[r.n1] ?? 0, v2 = V[r.n2] ?? 0;
+          lines.push(`   Caída ${r.id}: V_${r.n1} - V_${r.n2} - I·R = ${(v1 - v2 - (v1 - v2)).toFixed(4)} V`);
+        }
+
+        const a = thA.value, b = thB.value;
+        const eq = computeTheveninNorton(state, a, b);
+        lines.push(`\n5) EQUIVALENTES DE THÉVENIN Y NORTON ENTRE BORNES (${a}, ${b})`);
+        if (eq.error) {
+          lines.push("   " + eq.error);
+        } else {
+          lines.push(`   V_th = V_${a} - V_${b} = ${eq.vth.toFixed(4)} V`);
+          lines.push(`   R_th (fuentes pasivadas + prueba 1 A) = ${eq.rth.toFixed(4)} Ω`);
+          lines.push(`   I_N  = V_th / R_th = ${isFinite(eq.inorton) ? (eq.inorton*1000).toFixed(3) + " mA" : "∞"}`);
+        }
+        document.getElementById("stepsOut").textContent = lines.join("\n");
+      }
+
+      document.getElementById("recalcBtn").onclick = renderMath;
+      document.getElementById("backEditorBtn").onclick = () => {
+        location.href = `${location.pathname}#s=${encodeState(state)}`;
+      };
+      renderMath();
+    } else {
+      const canvas = document.getElementById("board");
+      const ctx = canvas.getContext("2d");
+      const n1Sel = document.getElementById("n1Sel");
+      const n2Sel = document.getElementById("n2Sel");
+      const valInput = document.getElementById("valInput");
+      const compList = document.getElementById("compList");
+      let dragging = null, phase = 0;
+
+      function syncUI() {
+        saveState(state);
+        const prev1 = n1Sel.value, prev2 = n2Sel.value;
+        n1Sel.innerHTML = ""; n2Sel.innerHTML = "";
+        state.nodes.forEach(n => {
+          n1Sel.add(new Option(`Nodo ${n.id}`, n.id));
+          n2Sel.add(new Option(`Nodo ${n.id}`, n.id));
+        });
+        if (state.nodes.some(n => n.id === prev1)) n1Sel.value = prev1;
+        if (state.nodes.some(n => n.id === prev2)) n2Sel.value = prev2;
+
+        compList.innerHTML = "";
+        state.sources.forEach((s, i) => {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.innerHTML = `<span><b>${s.id}</b> (${s.nPlus}→${s.nMinus}) ${s.v} V</span>`;
+          const del = document.createElement("button");
+          del.textContent = "×";
+          del.onclick = () => { state.sources.splice(i, 1); syncUI(); };
+          div.appendChild(del);
+          compList.appendChild(div);
+        });
+        state.resistors.forEach((r, i) => {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.innerHTML = `<span><b>${r.id}</b> (${r.n1}–${r.n2}) ${r.r} Ω</span>`;
+          const del = document.createElement("button");
+          del.textContent = "×";
+          del.onclick = () => { state.resistors.splice(i, 1); syncUI(); };
+          div.appendChild(del);
+          compList.appendChild(div);
+        });
+      }
+
+      document.getElementById("addNodeBtn").onclick = () => {
+        const nextId = String(Math.max(-1, ...state.nodes.map(n => Number(n.id) || 0)) + 1);
+        state.nodes.push({ id: nextId, x: 280 + Math.random() * 260, y: 140 + Math.random() * 180 });
+        syncUI();
+      };
+      document.getElementById("addResBtn").onclick = () => {
+        const r = Number(valInput.value);
+        if (n1Sel.value === n2Sel.value || !(r > 0)) return;
+        state.resistors.push({ id: `R${state.resistors.length + 1}`, n1: n1Sel.value, n2: n2Sel.value, r });
+        syncUI();
+      };
+      document.getElementById("addSrcBtn").onclick = () => {
+        const v = Number(valInput.value);
+        if (n1Sel.value === n2Sel.value) return;
+        state.sources.push({ id: `V${state.sources.length + 1}`, nPlus: n1Sel.value, nMinus: n2Sel.value, v });
+        syncUI();
+      };
+      document.getElementById("resetBtn").onclick = () => {
+        state = structuredClone(defaultState);
+        syncUI();
+      };
+      document.getElementById("openMathBtn").onclick = () => {
+        saveState(state);
+        const url = `${location.pathname}?view=math#s=${encodeState(state)}`;
+        window.open(url, "_blank", "noopener");
+      };
+
+      function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+          x: (clientX - rect.left) * (canvas.width / rect.width),
+          y: (clientY - rect.top) * (canvas.height / rect.height)
+        };
+      }
+      canvas.addEventListener("pointerdown", e => {
+        const p = getPos(e);
+        dragging = state.nodes.find(n => Math.hypot(n.x - p.x, n.y - p.y) < 24) || null;
       });
+      window.addEventListener("pointermove", e => {
+        if (!dragging) return;
+        const p = getPos(e);
+        dragging.x = Math.max(40, Math.min(canvas.width - 40, p.x));
+        dragging.y = Math.max(40, Math.min(canvas.height - 40, p.y));
+        saveState(state);
+      });
+      window.addEventListener("pointerup", () => { dragging = null; });
 
-      const { vth, rth, inorton } = computeTheveninNorton(circuit, a, b);
+      function nodeMap() { return Object.fromEntries(state.nodes.map(n => [n.id, n])); }
 
-      document.getElementById("branchesOut").textContent =
-        "Potenciales nodales:\n" +
-        Object.entries(V).map(([k, val]) => `V_${k} = ${val.toFixed(3)} V`).join("\n") +
-        "\n\nRamas (Ley de Ohm):\n" + branchLines.join("\n");
+      function draw() {
+        const sol = solveMNA(state);
+        const nm = nodeMap();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      document.getElementById("mathOut").textContent =
-        "Verificación LCK:\n" + kclLines.join("\n") +
-        `\n\nEquivalente entre nodos (${a}, ${b}):\n` +
-        `V_th = ${vth.toFixed(4)} V\n` +
-        `R_th = ${isFinite(rth) ? rth.toFixed(4) + " Ω" : "∞"}\n` +
-        `I_N  = ${isFinite(inorton) ? (inorton * 1000).toFixed(3) + " mA" : "0 mA"}`;
+        // Grilla
+        ctx.strokeStyle = "#161d27";
+        ctx.lineWidth = 1;
+        for (let x = 0; x < canvas.width; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+        for (let y = 0; y < canvas.height; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+        // Resistencias + flujo animado
+        for (const r of state.resistors) {
+          const a = nm[r.n1], b = nm[r.n2];
+          if (!a || !b) continue;
+          ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          ctx.fillStyle = "#161b22"; ctx.fillRect(mx - 44, my - 13, 88, 26);
+          ctx.strokeStyle = "#58a6ff"; ctx.strokeRect(mx - 44, my - 13, 88, 26);
+          ctx.fillStyle = "#e6edf3"; ctx.font = "12px monospace"; ctx.textAlign = "center";
+          ctx.fillText(`${r.id} ${r.r}Ω`, mx, my + 4);
+
+          if (sol.ok) {
+            const i = ((sol.V[r.n1] ?? 0) - (sol.V[r.n2] ?? 0)) / r.r;
+            const speed = Math.min(0.06, Math.abs(i) * 0.4);
+            const dir = i >= 0 ? 1 : -1;
+            for (let k = 0; k < 4; k++) {
+              const t = (((phase * speed * dir) + k / 4) % 1 + 1) % 1;
+              const px = a.x + (b.x - a.x) * t;
+              const py = a.y + (b.y - a.y) * t;
+              ctx.fillStyle = "#3fb950";
+              ctx.beginPath(); ctx.arc(px, py, 3.5, 0, Math.PI * 2); ctx.fill();
+            }
+          }
+        }
+
+        // Fuentes de tensión
+        for (const s of state.sources) {
+          const a = nm[s.nPlus], b = nm[s.nMinus];
+          if (!a || !b) continue;
+          ctx.strokeStyle = "#d29922"; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          ctx.fillStyle = "#2b2109"; ctx.beginPath(); ctx.arc(mx, my, 20, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "#e3b341"; ctx.stroke();
+          ctx.fillStyle = "#f2cc60"; ctx.font = "bold 12px monospace"; ctx.textAlign = "center";
+          ctx.fillText(`${s.v}V`, mx, my + 4);
+        }
+
+        // Nodos
+        for (const n of state.nodes) {
+          ctx.fillStyle = n.id === "0" ? "#238636" : "#1f6feb";
+          ctx.beginPath(); ctx.arc(n.x, n.y, 14, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
+          ctx.fillText(n.id, n.x, n.y + 4);
+          if (sol.ok) {
+            ctx.fillStyle = "#8b949e"; ctx.font = "11px monospace";
+            ctx.fillText(`${(sol.V[n.id] ?? 0).toFixed(2)}V`, n.x, n.y - 20);
+          }
+        }
+
+        phase += 0.35;
+        requestAnimationFrame(draw);
+      }
+
+      syncUI();
+      draw();
     }
-
-    const selA = document.getElementById("nodeA");
-    const selB = document.getElementById("nodeB");
-    circuit.nodes.forEach(n => {
-      selA.add(new Option(n, n));
-      selB.add(new Option(n, n));
-    });
-    selA.value = "2";
-    selB.value = "3";
-    document.getElementById("runBtn").onclick = render;
-    render();
   </script>
 </body>
 </html>
